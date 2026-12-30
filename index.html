@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Cantinho">
 <meta name="theme-color" content="#14110f">
-<meta name="app-version" content="22">
+<meta name="app-version" content="23">
 <title>Nosso Cantinho</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2314110f'/><text x='50' y='68' font-size='56' text-anchor='middle'>🍿</text></svg>">
 <link rel="apple-touch-icon" id="touchIcon">
@@ -275,11 +275,9 @@ nav button{min-width:56px;padding:4px 2px}
   <div class="logo">🍿</div>
   <h1>Nosso Cantinho</h1>
   <p>Filmes, séries e lugares de vocês dois</p>
-  <div class="seg" style="justify-content:center;margin:0 0 14px"><button class="chip on" data-am="in">Entrar</button><button class="chip" data-am="up">Criar conta</button></div>
-  <form id="authForm">
-    <div class="field" id="aNameF" style="display:none"><label>Seu nome</label><input id="aName" maxlength="24" autocomplete="nickname"></div>
-    <div class="field"><label>E-mail</label><input id="aEmail" type="email" autocomplete="email" autocapitalize="off"></div>
-    <div class="field"><label>Senha</label><input id="aPass" type="password" autocomplete="current-password" minlength="6"></div>
+    <form id="authForm">
+    <div class="field"><label>Usuário</label><input id="aUser" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+    <div class="field"><label>Senha ou frase secreta</label><input id="aPass" type="password" autocomplete="current-password" minlength="6"></div>
     <div class="btns"><button class="btn p" id="aGo" type="submit">Entrar</button><button class="btn g" type="button" id="aForgot">Esqueci a senha</button></div>
     <p class="small" id="aMsg" style="margin-top:14px"></p>
   </form>
@@ -396,7 +394,9 @@ async function initAPI(){
   API = {
     onAuth: cb => A.onAuthStateChanged(auth, u => cb(u ? { uid:u.uid, email:u.email } : null)),
     signIn: (e,p) => A.signInWithEmailAndPassword(auth, e, p),
-    signUp: (e,p) => A.createUserWithEmailAndPassword(auth, e, p),
+    reauth: p => A.reauthenticateWithCredential(auth.currentUser, A.EmailAuthProvider.credential(auth.currentUser.email, p)),
+    setLogin: e => A.updateEmail(auth.currentUser, e),
+    setPass: p => A.updatePassword(auth.currentUser, p),
     reset: e => A.sendPasswordResetEmail(auth, e),
     signOut: () => A.signOut(auth),
     watch: (coll, cb, err) => F.onSnapshot(F.collection(db, coll), s => cb(s.docs.map(d => ({ id:d.id, ...d.data() }))), err),
@@ -771,7 +771,7 @@ function viewUsAll(){
   h += `<div class="sec">Ajustes</div><div class="btns">
     <button class="btn g" id="editCouple">💛 Nome, foto, data e cor do casal</button>
     <button class="btn g" id="editMe">👤 Meu nome (${esc(nameRaw(S.me))})</button>
-    <button class="btn g d" id="logout">Sair da conta</button></div>
+    <button class="btn g" id="setAccess">🔑 Usuário e senha</button><button class="btn g d" id="logout">Sair da conta</button></div>
     <p class="small" style="text-align:center;margin-top:18px">Filmes e séries: TMDB · Onde assistir: JustWatch</p>`;
   return h;
 }
@@ -1409,7 +1409,7 @@ function openProfileEdit(){
     root.querySelector("#eSave").onclick = async e=>{
       const name = val(root,"#eName"); if(!name){ toast("Coloca seu nome 🙂"); return; }
       e.target.disabled = true;
-      try { await API.set("people/"+S.me, { name, bio:val(root,"#eBio"), photo:st.photo, banner:st.banner, favMovies:st.favMovies, favSeries:st.favSeries, email:S.email });
+      try { await API.set("people/"+S.me, { name, bio:val(root,"#eBio"), photo:st.photo, banner:st.banner, favMovies:st.favMovies, favSeries:st.favSeries, email:API.DEL() });
         toast("Perfil salvo ✓"); S.people[S.me] = { ...S.people[S.me], name, bio:val(root,"#eBio"), photo:st.photo, banner:st.banner, favMovies:st.favMovies, favSeries:st.favSeries }; openProfile(S.me); }
       catch(err){ e.target.disabled=false; writeErr(err); }
     };
@@ -2224,7 +2224,7 @@ function openName(force){
     root.querySelector("#nSave").onclick = async e=>{
       const name = i.value.trim(); if(!name) return i.focus();
       e.target.disabled = true;
-      try { await API.set("people/"+S.me, { name, email:S.email }); S.mustName=false; closeSheet(); toast("Prazer, "+name+" 💛"); }
+      try { await API.set("people/"+S.me, { name }); S.mustName=false; closeSheet(); toast("Prazer, "+name+" 💛"); }
       catch(err){ e.target.disabled=false; writeErr(err); }
     };
   });
@@ -2305,6 +2305,7 @@ $("#view").addEventListener("click", e=>{
   else if (id==="goalAdd") openGoal();
   else if (id==="editCouple") openCouple();
   else if (id==="editMe") openName(false);
+  else if (id==="setAccess") openAccess();
   else if (id==="logout") API.signOut();
 });
 $("#bell").onclick = ()=>openNews(false);
@@ -2317,39 +2318,71 @@ $("#fab").onclick = ()=>{
 };
 
 // ---------- login ----------
-let authMode = "in";
-document.querySelectorAll("[data-am]").forEach(b=>b.onclick=()=>{
-  authMode=b.dataset.am; document.querySelectorAll("[data-am]").forEach(x=>x.classList.toggle("on",x===b));
-  $("#aNameF").style.display = authMode==="up"?"block":"none";
-  $("#aGo").textContent = authMode==="up"?"Criar conta":"Entrar";
-  $("#aPass").autocomplete = authMode==="up"?"new-password":"current-password";
-  $("#aMsg").textContent = authMode==="up"?"Use o mesmo e-mail que foi liberado nas regras do Firestore.":"";
-});
+// O Firebase exige formato de e-mail, então o usuário vira "nome@projeto.firebaseapp.com" por dentro.
+// Esse endereço não recebe mensagens e não aparece no app.
+const USER_DOMAIN = "@" + (CFG.firebase?.projectId || "cantinho") + ".firebaseapp.com";
+const loginOf = v => { v = v.trim().toLowerCase(); return v.includes("@") ? v : v + USER_DOMAIN; };
+const userOf = e => String(e||"").endsWith(USER_DOMAIN) ? e.slice(0, -USER_DOMAIN.length) : String(e||"");
+const oldLogin = () => !!S.email && !S.email.endsWith(USER_DOMAIN);
+const authErr = err => { const c = String(err.code||err.message);
+  return c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found") ? "Usuário ou senha incorretos."
+    : c.includes("email-already-in-use") ? "Esse usuário já existe. Escolha outro."
+    : c.includes("weak-password") ? "Senha fraca. Use uma mais longa."
+    : c.includes("invalid-email") ? "Usuário inválido."
+    : c.includes("operation-not-allowed") ? "O Firebase bloqueou a troca. Desative a proteção contra enumeração de e-mails e tente de novo."
+    : c.includes("too-many") ? "Muitas tentativas. Espere um pouco."
+    : c.includes("network") ? "Sem internet. Tente de novo."
+    : "Não deu certo: "+c; };
 $("#authForm").onsubmit = async e=>{
   e.preventDefault();
-  const email=$("#aEmail").value.trim().toLowerCase(), pass=$("#aPass").value, name=$("#aName").value.trim();
-  try { localStorage.setItem("cantinho_email", email); } catch(_){}
-  const msg=$("#aMsg"); msg.textContent="";
-  if (authMode==="up" && !name){ msg.textContent="Coloca seu nome 🙂"; return; }
+  const user=$("#aUser").value.trim().toLowerCase(), msg=$("#aMsg"); msg.textContent="";
+  if (!user){ msg.textContent="Digite seu usuário."; return; }
   $("#aGo").disabled=true;
-  try {
-    if (authMode==="up"){ S.pendingName = name; await API.signUp(email, pass); }
-    else await API.signIn(email, pass);
-  } catch(err){
-    const c = String(err.code||err.message);
-    msg.textContent = c.includes("invalid-credential")||c.includes("wrong-password")||c.includes("user-not-found") ? "E-mail ou senha incorretos."
-      : c.includes("email-already-in-use") ? "Esse e-mail já tem conta — use “Entrar”."
-      : c.includes("weak-password") ? "A senha precisa ter pelo menos 6 caracteres."
-      : c.includes("invalid-email") ? "E-mail inválido."
-      : c.includes("too-many") ? "Muitas tentativas. Espere um pouco."
-      : "Não deu certo: "+c;
-  }
+  try { await API.signIn(loginOf(user), $("#aPass").value); $("#aPass").value="";
+    try { localStorage.removeItem("cantinho_email"); if (!user.includes("@")) localStorage.setItem("cantinho_user", user); } catch(_){} }
+  catch(err){ msg.textContent = authErr(err); }
   $("#aGo").disabled=false;
 };
 $("#aForgot").onclick = async ()=>{
-  const email=$("#aEmail").value.trim(); if(!email){ $("#aMsg").textContent="Digite seu e-mail acima primeiro."; return; }
-  try { await API.reset(email); $("#aMsg").textContent="Enviamos um link pra trocar a senha no seu e-mail."; } catch(_){ $("#aMsg").textContent="Não consegui enviar. Confira o e-mail."; }
+  const v=$("#aUser").value.trim();
+  if (!v.includes("@")){ $("#aMsg").textContent="Login por usuário não tem recuperação por e-mail. Se você ainda não trocou, digite seu e-mail antigo acima."; return; }
+  try { await API.reset(v); $("#aMsg").textContent="Se esse e-mail ainda for o seu login, o link pra trocar a senha chega em instantes."; } catch(_){ $("#aMsg").textContent="Não consegui enviar. Confira o e-mail."; }
 };
+function openAccess(){
+  const old = oldLogin();
+  openSheet(`<h2>${old?"Novo jeito de entrar":"Usuário e senha"}</h2>
+    <p class="small" style="margin-top:-6px">${old?"Escolha um usuário e uma senha nova. Seu e-mail deixa de ser usado e nada do que vocês salvaram muda.":"Deixe a senha nova em branco pra manter a atual."}</p>
+    <div class="field"><label>Usuário</label><input id="xUser" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" value="${old?"":esc(userOf(S.email))}"></div>
+    <div class="field"><label>Senha atual</label><input id="xOld" type="password" autocomplete="current-password"></div>
+    <div class="field"><label>Senha ou frase nova</label><input id="xNew" type="password" autocomplete="new-password"></div>
+    <div class="field"><label>Repita a nova</label><input id="xNew2" type="password" autocomplete="new-password"></div>
+    <p class="small">⚠️ Anote a senha: sem e-mail, não dá pra recuperar pelo app.</p>
+    <p class="small" id="xMsg" style="color:var(--star)"></p>
+    <div class="btns"><button class="btn p" id="xSave">Salvar</button><button class="btn g" id="xCancel">Agora não</button></div>`, root=>{
+    const msg = root.querySelector("#xMsg");
+    root.querySelector("#xCancel").onclick = closeSheet;
+    root.querySelector("#xSave").onclick = async e=>{
+      const btn = e.target, user = val(root,"#xUser").toLowerCase(), cur = root.querySelector("#xOld").value, n1 = root.querySelector("#xNew").value, n2 = root.querySelector("#xNew2").value;
+      msg.textContent = "";
+      if (!/^[a-z0-9][a-z0-9._-]{1,18}[a-z0-9]$/.test(user) || user.includes("..")) { msg.textContent="Usuário: de 3 a 20 letras sem acento, números, ponto ou traço."; return; }
+      if (!cur){ msg.textContent="Digite sua senha atual."; return; }
+      if (old && !n1){ msg.textContent="Escolha a senha nova."; return; }
+      if (n1 && n1.length<10){ msg.textContent="A senha nova precisa ter pelo menos 10 caracteres. Uma frase curta serve."; return; }
+      if (n1!==n2){ msg.textContent="As duas senhas novas estão diferentes."; return; }
+      btn.disabled = true;
+      let changed = false;
+      try {
+        await API.reauth(cur);
+        if (loginOf(user)!==S.email){ await API.setLogin(loginOf(user)); S.email = loginOf(user); changed = true; }
+        if (n1) await API.setPass(n1);
+        try { localStorage.removeItem("cantinho_email"); localStorage.setItem("cantinho_user", user); } catch(_){}
+        API.update("people/"+S.me, { email:API.DEL() }).catch(()=>{});
+        closeSheet(); toast("Pronto! Agora você entra como "+user);
+      } catch(err){ btn.disabled = false;
+        msg.textContent = (changed ? "O usuário já mudou, mas a senha continua a antiga. " : "") + authErr(err).replace("Usuário ou senha incorretos.","Senha atual incorreta."); }
+    };
+  });
+}
 
 // =============== atualização automática ===============
 const MY_VERSION = document.querySelector('meta[name="app-version"]').content;
@@ -2365,7 +2398,7 @@ async function checkUpdate(){
 }
 if (!window.__MOCK__){ checkUpdate(); document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) checkUpdate(); }); }
 
-try { const em = localStorage.getItem("cantinho_email"); if (em) $("#aEmail").value = em; } catch(_){}
+try { const u = localStorage.getItem("cantinho_user") || localStorage.getItem("cantinho_email"); if (u) $("#aUser").value = u; } catch(_){}
 
 // =============== início ===============
 let unsubs = [];
@@ -2390,12 +2423,11 @@ function showSplash(){
     if (!u){ S.me=null; S.newsReady=false; S.prevSeen=null; S.ackAt=null; S.toasted=new Set(); S.visited=new Set(); $("#bell").style.display="none"; $("#auth").style.display="block"; $("#app").style.display="none"; $("#nav").style.display="none"; $("#fab").style.display="none"; closeSheet(); return; }
     S.me = u.uid; S.email = u.email || "";
     $("#auth").style.display="none"; $("#app").style.display="block"; $("#nav").style.display="flex";
-    if (S.pendingName){ API.set("people/"+S.me, { name:S.pendingName, email:S.email }).catch(()=>{}); S.people[S.me]={name:S.pendingName}; S.pendingName=null; }
     setStatus("Carregando…"); render();
     const timer = setTimeout(()=>{ if(!S.loaded) setStatus("Demorando mais que o normal… confira sua internet."); }, 10000);
     const onErr = err => { clearTimeout(timer); console.error(err);
       setStatus(String(err.code||"").includes("permission")
-        ? `🔒 Este e-mail (<b>${esc(S.email)}</b>) não está liberado. Confira se ele está escrito igualzinho no arquivo de regras do Firestore. <button id="lo2" style="text-decoration:underline">Sair</button>`
+        ? `🔒 O usuário <b>${esc(userOf(S.email))}</b> não está liberado nas regras do Firestore. <button id="lo2" style="text-decoration:underline">Sair</button>`
         : "Não consegui carregar os dados agora.");
       $("#lo2") && ($("#lo2").onclick = ()=>API.signOut()); };
     let gotPeople = false;
@@ -2403,6 +2435,7 @@ function showSplash(){
       S.people = {}; docs.forEach(d=>S.people[d.id]=d); gotPeople = true;
       if (!S.people[S.me] && !$("#sheetBg").classList.contains("show")) openName(true);
       render();
+      if (S.people[S.me] && oldLogin() && !S.askedAccess){ S.askedAccess = true; setTimeout(openAccess, 1500); }
       if (!S.newsReady && S.loaded && S.people[S.me]) setTimeout(startNews, 700); else newsTick();
     }, onErr));
     unsubs.push(API.watch("settings", docs=>{
